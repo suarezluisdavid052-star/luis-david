@@ -1,0 +1,6 @@
+{
+  "name": "Remittance Business",
+  "description": "Plataforma para gestión de órdenes de remesas, lectura de comprobantes con IA, control de deuda y cuadres de retiro.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

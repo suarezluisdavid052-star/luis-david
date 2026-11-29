@@ -1,0 +1,624 @@
+{
+  "entities": {
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Configuración global de Remittance Business: tasa de cambio oficial y tema estético sincronizado en tiempo real.",
+      "type": "object",
+      "properties": {
+        "exchangeRate": {
+          "type": "number",
+          "description": "Tasa oficial de conversión USD a CUP."
+        },
+        "theme": {
+          "type": "object",
+          "description": "Configuración visual global (brandName, backgroundColor, cardColor, accentColor, borderRadius, fontScale)."
+        },
+        "seeded": {
+          "type": "boolean",
+          "description": "Indica si los datos iniciales ya fueron sembrados."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64,
+          "description": "Fecha y hora de última actualización."
+        }
+      },
+      "required": ["exchangeRate", "theme", "updatedAt"]
+    },
+    "ManagerAuth": {
+      "title": "ManagerAuth",
+      "description": "Perfil y credenciales protegidas con hash del Manager principal.",
+      "type": "object",
+      "properties": {
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Nombre completo del Manager."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 160,
+          "description": "Correo electrónico oficial de acceso del Manager."
+        },
+        "passwordHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "Hash SHA-256 con sal de la contraseña del Manager."
+        },
+        "passwordSalt": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$",
+          "description": "Sal criptográfica hexadecimal por perfil."
+        },
+        "openAccess": {
+          "type": "boolean",
+          "description": "Indica si el acceso del Manager quedó abierto para configurar nuevas credenciales sin contraseña previa."
+        },
+        "mustChangePassword": {
+          "type": "boolean",
+          "description": "Indica si el Manager ingresó con contraseña temporal asignada por el arrendador."
+        },
+        "lastAuditId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": ["fullName", "email", "passwordHash", "passwordSalt", "createdAt"]
+    },
+    "InviteToken": {
+      "title": "InviteToken",
+      "description": "Token de invitación de un solo uso generado por el Manager para registrar un usuario vía WhatsApp.",
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["unused", "used", "revoked"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "usedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "usedByUserId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "usedByUsername": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": ["token", "status", "createdAt", "createdBy"]
+    },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Reserva única de nombre de usuario para evitar registros duplicados concurrentes.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9._-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": ["userId", "username", "createdAt"]
+    },
+    "ClientUser": {
+      "title": "ClientUser",
+      "description": "Cuenta de usuario/cliente con credenciales protegidas y contadores persistentes de deuda USD y CUP.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9._-]+$"
+        },
+        "passwordHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "passwordSalt": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$"
+        },
+        "debtUsd": {
+          "type": "number"
+        },
+        "debtCup": {
+          "type": "number"
+        },
+        "inviteTokenUsed": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": ["id", "name", "username", "passwordHash", "passwordSalt", "debtUsd", "debtCup", "createdAt"]
+    },
+    "RemittanceOrder": {
+      "title": "RemittanceOrder",
+      "description": "Orden de remesa enviada por un usuario con datos del comprobante, conversión y estado de confirmación.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "confirmationCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "originalUsdAmount": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["USD", "CUP"]
+        },
+        "exchangeRateUsed": {
+          "type": "number"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pendiente", "Confirmada"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "confirmedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "receiptImageUrl": {
+          "type": "string",
+          "maxLength": 450000
+        }
+      },
+      "required": ["id", "userId", "senderName", "confirmationCode", "originalUsdAmount", "currency", "exchangeRateUsed", "amount", "status", "createdAt"]
+    },
+    "WithdrawalOrder": {
+      "title": "WithdrawalOrder",
+      "description": "Orden General de Retiro / Cuadre solicitada por un usuario y liquidada por el Manager.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "code": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "userName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "paidAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pendiente de Pago", "Pagada"]
+        },
+        "orderCount": {
+          "type": "number"
+        },
+        "totalUsd": {
+          "type": "number"
+        },
+        "totalCup": {
+          "type": "number"
+        },
+        "orderIds": {
+          "type": "array"
+        },
+        "startDate": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "endDate": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "debtDiscountUsdSnapshot": {
+          "type": "number"
+        },
+        "debtDiscountCupSnapshot": {
+          "type": "number"
+        },
+        "netUsdSnapshot": {
+          "type": "number"
+        },
+        "netCupSnapshot": {
+          "type": "number"
+        }
+      },
+      "required": ["id", "code", "userId", "userName", "createdAt", "status", "orderCount", "totalUsd", "totalCup", "orderIds", "startDate", "endDate"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Notificación dirigida a un usuario por abonos o descuentos de deuda realizados por el Manager.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "type": {
+          "type": "string",
+          "enum": ["add", "deduct"]
+        },
+        "addedUsd": {
+          "type": "number"
+        },
+        "addedCup": {
+          "type": "number"
+        },
+        "deductedUsd": {
+          "type": "number"
+        },
+        "deductedCup": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "read": {
+          "type": "boolean"
+        }
+      },
+      "required": ["id", "userId", "title", "message", "type", "addedUsd", "addedCup", "createdAt", "read"]
+    },
+    "LicenseState": {
+      "title": "LicenseState",
+      "description": "Estado en tiempo real de la licencia mensual del negocio, plan contratado, límite de usuarios y fecha de vencimiento.",
+      "type": "object",
+      "properties": {
+        "planId": {
+          "type": "string",
+          "enum": ["basic", "intermediate", "advanced"]
+        },
+        "planName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64
+        },
+        "maxUsers": {
+          "type": "number"
+        },
+        "monthlyPriceUsd": {
+          "type": "number"
+        },
+        "activeUserCount": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "expired", "suspended"]
+        },
+        "graceDays": {
+          "type": "number",
+          "description": "Días de gracia posteriores al vencimiento antes de bloquear el servicio."
+        },
+        "paymentMessage": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Mensaje e instrucciones de cobro/pago visibles para el cliente cuando corresponda."
+        },
+        "activatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "expiresAtMs": {
+          "type": "number"
+        },
+        "masterConfigured": {
+          "type": "boolean"
+        },
+        "lastAuditId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": ["planId", "planName", "maxUsers", "monthlyPriceUsd", "activeUserCount", "status", "activatedAt", "expiresAt", "expiresAtMs", "updatedAt"]
+    },
+    "LicenseMasterVerifier": {
+      "title": "LicenseMasterVerifier",
+      "description": "Verificador con sal de la Llave Maestra del proveedor para validar formularios antes de emitir cambios de licencia.",
+      "type": "object",
+      "properties": {
+        "verifierSalt": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$"
+        },
+        "verifierHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": ["verifierSalt", "verifierHash", "createdAt"]
+    },
+    "LicenseMasterSecret": {
+      "title": "LicenseMasterSecret",
+      "description": "Hash privado no legible desde clientes (master o landlord) usado por las reglas de seguridad para autorizar renovaciones y control de licencia.",
+      "type": "object",
+      "properties": {
+        "proofHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": ["proofHash", "createdAt"]
+    },
+    "LicenseAuditLog": {
+      "title": "LicenseAuditLog",
+      "description": "Registro atómico de auditoría para cambios de plan o renovación mensual autorizados con Llave Maestra.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "proofHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "planId": {
+          "type": "string",
+          "enum": ["basic", "intermediate", "advanced"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "expired", "suspended"]
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": ["id", "proofHash", "planId", "status", "expiresAt", "createdAt"]
+    },
+    "LandlordAuth": {
+      "title": "LandlordAuth",
+      "description": "Credenciales protegidas con hash del dueño/arrendador para el acceso exclusivo a Control de Licencia.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "passwordHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "passwordSalt": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$"
+        },
+        "lastAuditId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": ["email", "passwordHash", "passwordSalt", "lastAuditId", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/app_config/{configId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Configuración global de tasa de cambio y estética de Remittance Business."
+    },
+    "/manager_auth/{docId}": {
+      "schema": { "$ref": "#/entities/ManagerAuth" },
+      "description": "Perfil y credenciales protegidas del Manager."
+    },
+    "/landlord_auth/{docId}": {
+      "schema": { "$ref": "#/entities/LandlordAuth" },
+      "description": "Credenciales actualizables con hash del Arrendador para la puerta trasera de Control de Licencia."
+    },
+    "/invites/{tokenId}": {
+      "schema": { "$ref": "#/entities/InviteToken" },
+      "description": "Tokens de invitación de un solo uso para alta exclusiva de usuarios."
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Índice único de nombres de usuario."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/ClientUser" },
+      "description": "Usuarios registrados y sus saldos de deuda persistentes."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/RemittanceOrder" },
+      "description": "Órdenes de remesa del ciclo activo."
+    },
+    "/withdrawals/{withdrawalId}": {
+      "schema": { "$ref": "#/entities/WithdrawalOrder" },
+      "description": "Órdenes generales de retiro y su historial liquidado."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "Notificaciones de ajustes de deuda para usuarios."
+    },
+    "/license/{licenseId}": {
+      "schema": { "$ref": "#/entities/LicenseState" },
+      "description": "Estado vigente de licencia, límite de usuarios y fecha de vencimiento mensual."
+    },
+    "/license_control/{controlId}": {
+      "schema": { "$ref": "#/entities/LicenseMasterVerifier" },
+      "description": "Control maestro de autorización para cambios de plan y renovaciones."
+    },
+    "/license_audit/{auditId}": {
+      "schema": { "$ref": "#/entities/LicenseAuditLog" },
+      "description": "Auditoría atómica no legible de renovaciones y cambios de licencia."
+    }
+  }
+}

@@ -1,0 +1,532 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUsername(name) {
+      return name is string && name.size() >= 3 && name.size() <= 64 && name.matches('^[a-z0-9._\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidPlanPair(data) {
+      return ((data.planId == 'basic' && data.maxUsers == 3) ||
+        (data.planId == 'intermediate' && data.maxUsers == 6) ||
+        (data.planId == 'advanced' && data.maxUsers == 10)) &&
+        data.monthlyPriceUsd is number &&
+        data.monthlyPriceUsd >= 1 &&
+        data.monthlyPriceUsd <= 10000;
+    }
+
+    function isValidLicense(data) {
+      return data.keys().hasAll(['planId', 'planName', 'maxUsers', 'monthlyPriceUsd', 'activeUserCount', 'status', 'activatedAt', 'expiresAt', 'expiresAtMs', 'updatedAt']) &&
+        data.keys().hasOnly(['planId', 'planName', 'maxUsers', 'monthlyPriceUsd', 'activeUserCount', 'status', 'graceDays', 'paymentMessage', 'activatedAt', 'expiresAt', 'expiresAtMs', 'masterConfigured', 'lastAuditId', 'updatedAt']) &&
+        isValidPlanPair(data) &&
+        data.planName is string && data.planName.size() >= 3 && data.planName.size() <= 64 &&
+        data.activeUserCount is number && data.activeUserCount >= 0 && data.activeUserCount <= 100 &&
+        data.status in ['active', 'expired', 'suspended'] &&
+        (!('graceDays' in data) || (data.graceDays is number && data.graceDays >= 0 && data.graceDays <= 60)) &&
+        (!('paymentMessage' in data) || (data.paymentMessage is string && data.paymentMessage.size() <= 600)) &&
+        data.activatedAt is string && data.activatedAt.size() <= 64 &&
+        data.expiresAt is string && data.expiresAt.size() <= 64 &&
+        data.expiresAtMs is number && data.expiresAtMs > 0 &&
+        (!('masterConfigured' in data) || data.masterConfigured is bool) &&
+        (!('lastAuditId' in data) || isValidId(data.lastAuditId)) &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidLicenseVerifier(data) {
+      return data.keys().hasAll(['verifierSalt', 'verifierHash', 'createdAt']) &&
+        data.keys().hasOnly(['verifierSalt', 'verifierHash', 'createdAt']) &&
+        data.verifierSalt is string && data.verifierSalt.size() >= 16 && data.verifierSalt.size() <= 64 && data.verifierSalt.matches('^[a-f0-9]+$') &&
+        data.verifierHash is string && data.verifierHash.matches('^[a-f0-9]{64}$') &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidLicenseMasterSecret(data) {
+      return data.keys().hasAll(['proofHash', 'createdAt']) &&
+        data.keys().hasOnly(['proofHash', 'createdAt']) &&
+        data.proofHash is string && data.proofHash.matches('^[a-f0-9]{64}$') &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidLicenseAudit(data, auditId) {
+      return data.keys().hasAll(['id', 'proofHash', 'planId', 'status', 'expiresAt', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'proofHash', 'planId', 'status', 'expiresAt', 'createdAt']) &&
+        data.id == auditId &&
+        data.proofHash is string && data.proofHash.matches('^[a-f0-9]{64}$') &&
+        data.planId in ['basic', 'intermediate', 'advanced'] &&
+        data.status in ['active', 'expired', 'suspended'] &&
+        data.expiresAt is string && data.expiresAt.size() <= 64 &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isLandlordProofHash(proofHash) {
+      return exists(/databases/$(database)/documents/license_control/landlord) &&
+        proofHash == get(/databases/$(database)/documents/license_control/landlord).data.proofHash;
+    }
+
+    function isAuthorizedProofHash(proofHash) {
+      return isLandlordProofHash(proofHash) || (
+        exists(/databases/$(database)/documents/license_control/master) &&
+        proofHash == get(/databases/$(database)/documents/license_control/master).data.proofHash
+      );
+    }
+
+    function isLandlordBatchOperation() {
+      let licAfter = getAfter(/databases/$(database)/documents/license/current).data;
+      let licBefore = get(/databases/$(database)/documents/license/current).data;
+      let auditAfter = getAfter(/databases/$(database)/documents/license_audit/$(licAfter.lastAuditId)).data;
+      return existsAfter(/databases/$(database)/documents/license/current) &&
+        licAfter.lastAuditId is string &&
+        isValidId(licAfter.lastAuditId) &&
+        licAfter.lastAuditId != licBefore.get('lastAuditId', '') &&
+        isLandlordProofHash(auditAfter.proofHash);
+    }
+
+    function isLicenseWithinValidWindow(data) {
+      return data.status == 'active' &&
+        (
+          data.expiresAtMs > request.time.toMillis() ||
+          (
+            'graceDays' in data &&
+            data.graceDays is number &&
+            data.graceDays > 0 &&
+            (data.expiresAtMs + data.graceDays * 86400000) > request.time.toMillis()
+          )
+        );
+    }
+
+    function isLicenseActive() {
+      return exists(/databases/$(database)/documents/license/current) &&
+        isLicenseWithinValidWindow(get(/databases/$(database)/documents/license/current).data);
+    }
+
+    function hasAvailableUserSlot() {
+      return isLicenseActive() &&
+        get(/databases/$(database)/documents/license/current).data.activeUserCount < get(/databases/$(database)/documents/license/current).data.maxUsers;
+    }
+
+    function isValidTheme(theme) {
+      return theme is map &&
+        theme.keys().hasAll(['brandName', 'backgroundColor', 'cardColor', 'accentColor', 'borderRadius', 'fontScale']) &&
+        theme.keys().hasOnly(['brandName', 'backgroundColor', 'cardColor', 'accentColor', 'borderRadius', 'fontScale']) &&
+        theme.brandName is string && theme.brandName.size() >= 1 && theme.brandName.size() <= 48 &&
+        theme.backgroundColor is string && theme.backgroundColor.matches('^#[0-9a-fA-F]{6}$') &&
+        theme.cardColor is string && theme.cardColor.matches('^#[0-9a-fA-F]{6}$') &&
+        theme.accentColor is string && theme.accentColor.matches('^#[0-9a-fA-F]{6}$') &&
+        theme.borderRadius in ['soft', 'medium', 'rounded'] &&
+        theme.fontScale in ['normal', 'large'];
+    }
+
+    function isValidAppConfig(data) {
+      return data.keys().hasAll(['exchangeRate', 'theme', 'updatedAt']) &&
+        data.keys().hasOnly(['exchangeRate', 'theme', 'seeded', 'updatedAt']) &&
+        data.exchangeRate is number && data.exchangeRate > 0 && data.exchangeRate <= 1000000 &&
+        isValidTheme(data.theme) &&
+        (!('seeded' in data) || data.seeded is bool) &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidManagerAuth(data) {
+      return data.keys().hasAll(['fullName', 'email', 'passwordHash', 'passwordSalt', 'createdAt']) &&
+        data.keys().hasOnly(['fullName', 'email', 'passwordHash', 'passwordSalt', 'openAccess', 'mustChangePassword', 'lastAuditId', 'createdAt', 'updatedAt']) &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 160 &&
+        data.passwordHash is string && data.passwordHash.matches('^[a-f0-9]{64}$') &&
+        data.passwordSalt is string && data.passwordSalt.size() >= 16 && data.passwordSalt.size() <= 64 &&
+        (!('openAccess' in data) || data.openAccess is bool) &&
+        (!('mustChangePassword' in data) || data.mustChangePassword is bool) &&
+        (!('lastAuditId' in data) || isValidId(data.lastAuditId)) &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidLandlordAuth(data) {
+      return data.keys().hasAll(['email', 'passwordHash', 'passwordSalt', 'lastAuditId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['email', 'passwordHash', 'passwordSalt', 'lastAuditId', 'createdAt', 'updatedAt']) &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 160 &&
+        data.passwordHash is string && data.passwordHash.matches('^[a-f0-9]{64}$') &&
+        data.passwordSalt is string && data.passwordSalt.size() >= 16 && data.passwordSalt.size() <= 64 && data.passwordSalt.matches('^[a-f0-9]+$') &&
+        isValidId(data.lastAuditId) &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidInvite(data, tokenId) {
+      return data.keys().hasAll(['token', 'status', 'createdAt', 'createdBy']) &&
+        data.keys().hasOnly(['token', 'status', 'createdAt', 'createdBy', 'usedAt', 'usedByUserId', 'usedByUsername']) &&
+        data.token == tokenId &&
+        data.status in ['unused', 'used', 'revoked'] &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 100 &&
+        (!('usedAt' in data) || (data.usedAt is string && data.usedAt.size() <= 64)) &&
+        (!('usedByUserId' in data) || isValidId(data.usedByUserId)) &&
+        (!('usedByUsername' in data) || (data.usedByUsername is string && data.usedByUsername.size() <= 64));
+    }
+
+    function isValidUsernameDoc(data, uname) {
+      return data.keys().hasAll(['userId', 'username', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'username', 'createdAt']) &&
+        isValidId(data.userId) &&
+        data.username == uname &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidUser(data, userId) {
+      return data.keys().hasAll(['id', 'name', 'username', 'passwordHash', 'passwordSalt', 'debtUsd', 'debtCup', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'name', 'username', 'passwordHash', 'passwordSalt', 'debtUsd', 'debtCup', 'inviteTokenUsed', 'createdAt']) &&
+        data.id == userId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        isValidUsername(data.username) &&
+        data.passwordHash is string && data.passwordHash.matches('^[a-f0-9]{64}$') &&
+        data.passwordSalt is string && data.passwordSalt.size() >= 16 && data.passwordSalt.size() <= 64 &&
+        data.debtUsd is number &&
+        data.debtCup is number &&
+        (!('inviteTokenUsed' in data) || isValidId(data.inviteTokenUsed)) &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidOrder(data, orderId) {
+      return data.keys().hasAll(['id', 'userId', 'senderName', 'confirmationCode', 'originalUsdAmount', 'currency', 'exchangeRateUsed', 'amount', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'userId', 'senderName', 'confirmationCode', 'originalUsdAmount', 'currency', 'exchangeRateUsed', 'amount', 'status', 'createdAt', 'confirmedAt', 'receiptImageUrl']) &&
+        data.id == orderId &&
+        isValidId(data.userId) &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120 &&
+        data.confirmationCode is string && data.confirmationCode.size() >= 1 && data.confirmationCode.size() <= 80 &&
+        data.originalUsdAmount is number && data.originalUsdAmount > 0 &&
+        data.currency in ['USD', 'CUP'] &&
+        data.exchangeRateUsed is number && data.exchangeRateUsed > 0 &&
+        data.amount is number && data.amount > 0 &&
+        data.status in ['Pendiente', 'Confirmada'] &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        (!('confirmedAt' in data) || (data.confirmedAt is string && data.confirmedAt.size() <= 64)) &&
+        (!('receiptImageUrl' in data) || (data.receiptImageUrl is string && data.receiptImageUrl.size() <= 450000));
+    }
+
+    function isValidWithdrawal(data, wdId) {
+      return data.keys().hasAll(['id', 'code', 'userId', 'userName', 'createdAt', 'status', 'orderCount', 'totalUsd', 'totalCup', 'orderIds', 'startDate', 'endDate']) &&
+        data.keys().hasOnly(['id', 'code', 'userId', 'userName', 'createdAt', 'paidAt', 'status', 'orderCount', 'totalUsd', 'totalCup', 'orderIds', 'startDate', 'endDate', 'debtDiscountUsdSnapshot', 'debtDiscountCupSnapshot', 'netUsdSnapshot', 'netCupSnapshot']) &&
+        data.id == wdId &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 32 &&
+        isValidId(data.userId) &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 100 &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        (!('paidAt' in data) || (data.paidAt is string && data.paidAt.size() <= 64)) &&
+        data.status in ['Pendiente de Pago', 'Pagada'] &&
+        data.orderCount is number && data.orderCount >= 1 &&
+        data.totalUsd is number && data.totalUsd >= 0 &&
+        data.totalCup is number && data.totalCup >= 0 &&
+        data.orderIds is list && data.orderIds.size() >= 1 && data.orderIds.size() <= 500 && data.orderIds[0] is string &&
+        data.startDate is string && data.startDate.size() <= 64 &&
+        data.endDate is string && data.endDate.size() <= 64 &&
+        (!('debtDiscountUsdSnapshot' in data) || data.debtDiscountUsdSnapshot is number) &&
+        (!('debtDiscountCupSnapshot' in data) || data.debtDiscountCupSnapshot is number) &&
+        (!('netUsdSnapshot' in data) || data.netUsdSnapshot is number) &&
+        (!('netCupSnapshot' in data) || data.netCupSnapshot is number);
+    }
+
+    function isValidNotification(data, notifId) {
+      return data.keys().hasAll(['id', 'userId', 'title', 'message', 'type', 'addedUsd', 'addedCup', 'createdAt', 'read']) &&
+        data.keys().hasOnly(['id', 'userId', 'title', 'message', 'type', 'addedUsd', 'addedCup', 'deductedUsd', 'deductedCup', 'createdAt', 'read']) &&
+        data.id == notifId &&
+        isValidId(data.userId) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 500 &&
+        data.type in ['add', 'deduct'] &&
+        data.addedUsd is number && data.addedUsd >= 0 &&
+        data.addedCup is number && data.addedCup >= 0 &&
+        (!('deductedUsd' in data) || (data.deductedUsd is number && data.deductedUsd >= 0)) &&
+        (!('deductedCup' in data) || (data.deductedCup is number && data.deductedCup >= 0)) &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.read is bool;
+    }
+
+    // Startup connection check document
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    match /license/{licenseId} {
+      allow get: if isValidId(licenseId) && licenseId == 'current';
+      allow create: if isValidId(licenseId) &&
+        licenseId == 'current' &&
+        isValidLicense(incoming()) &&
+        incoming().status == 'active' &&
+        incoming().activeUserCount >= 0 &&
+        incoming().activeUserCount <= incoming().maxUsers;
+      allow update: if isValidId(licenseId) &&
+        licenseId == 'current' &&
+        isValidLicense(incoming()) &&
+        incoming().activatedAt == existing().activatedAt &&
+        (
+          // Action 1: Atomic increment when registering a new invited user
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['activeUserCount', 'updatedAt']) &&
+            incoming().activeUserCount == existing().activeUserCount + 1 &&
+            isLicenseWithinValidWindow(existing()) &&
+            existing().activeUserCount < existing().maxUsers
+          ) ||
+          // Action 2: Initial binding of Master Control Key (one-time setup)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['masterConfigured', 'updatedAt']) &&
+            incoming().masterConfigured == true &&
+            (!('masterConfigured' in existing()) || existing().masterConfigured == false) &&
+            existsAfter(/databases/$(database)/documents/license_control/master)
+          ) ||
+          // Action 3: Authorized Landlord renewal, billing config, plan, status or reset change
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['planId', 'planName', 'maxUsers', 'monthlyPriceUsd', 'activeUserCount', 'status', 'graceDays', 'paymentMessage', 'expiresAt', 'expiresAtMs', 'lastAuditId', 'updatedAt']) &&
+            incoming().activeUserCount >= 0 &&
+            incoming().activeUserCount <= incoming().maxUsers &&
+            'lastAuditId' in incoming() &&
+            isValidId(incoming().lastAuditId) &&
+            existsAfter(/databases/$(database)/documents/license_audit/$(incoming().lastAuditId)) &&
+            isAuthorizedProofHash(getAfter(/databases/$(database)/documents/license_audit/$(incoming().lastAuditId)).data.proofHash)
+          )
+        );
+      allow list, delete: if false;
+    }
+
+    match /license_control/{controlId} {
+      allow get: if isValidId(controlId) && controlId == 'verifier';
+      allow create: if isValidId(controlId) && (
+        (
+          controlId == 'verifier' &&
+          isValidLicenseVerifier(incoming()) &&
+          existsAfter(/databases/$(database)/documents/license_control/master)
+        ) ||
+        (
+          controlId == 'master' &&
+          isValidLicenseMasterSecret(incoming()) &&
+          existsAfter(/databases/$(database)/documents/license_control/verifier)
+        ) ||
+        (
+          controlId == 'landlord' &&
+          isValidLicenseMasterSecret(incoming())
+        )
+      );
+      allow list, update, delete: if false;
+    }
+
+    match /license_audit/{auditId} {
+      allow read: if false;
+      allow create: if isValidId(auditId) &&
+        isValidLicenseAudit(incoming(), auditId) &&
+        isAuthorizedProofHash(incoming().proofHash) &&
+        (
+          existsAfter(/databases/$(database)/documents/license/current) ||
+          existsAfter(/databases/$(database)/documents/landlord_auth/primary) ||
+          existsAfter(/databases/$(database)/documents/manager_auth/primary)
+        );
+      allow update, delete: if false;
+    }
+
+    match /app_config/{configId} {
+      allow get: if isValidId(configId) && configId == 'global';
+      allow create: if isValidId(configId) && configId == 'global' && isValidAppConfig(incoming());
+      allow update: if isValidId(configId) &&
+        configId == 'global' &&
+        isValidAppConfig(incoming()) &&
+        isLicenseActive();
+      allow list, delete: if false;
+    }
+
+    match /manager_auth/{docId} {
+      allow get: if isValidId(docId) && docId == 'primary';
+      allow create: if isValidId(docId) &&
+        docId == 'primary' &&
+        isValidManagerAuth(incoming()) &&
+        (
+          (
+            !('lastAuditId' in incoming()) &&
+            (!('openAccess' in incoming()) || incoming().openAccess == false) &&
+            (!('mustChangePassword' in incoming()) || incoming().mustChangePassword == false)
+          ) ||
+          (
+            'lastAuditId' in incoming() &&
+            isValidId(incoming().lastAuditId) &&
+            existsAfter(/databases/$(database)/documents/license_audit/$(incoming().lastAuditId)) &&
+            isLandlordProofHash(getAfter(/databases/$(database)/documents/license_audit/$(incoming().lastAuditId)).data.proofHash)
+          )
+        );
+      allow update: if isValidId(docId) &&
+        docId == 'primary' &&
+        isValidManagerAuth(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'email', 'passwordHash', 'passwordSalt', 'openAccess', 'mustChangePassword', 'updatedAt']) &&
+            (!('openAccess' in incoming()) || incoming().openAccess == false) &&
+            (!('mustChangePassword' in incoming()) || incoming().mustChangePassword == false)
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'email', 'passwordHash', 'passwordSalt', 'openAccess', 'mustChangePassword', 'lastAuditId', 'updatedAt']) &&
+            'lastAuditId' in incoming() &&
+            isValidId(incoming().lastAuditId) &&
+            existsAfter(/databases/$(database)/documents/license_audit/$(incoming().lastAuditId)) &&
+            isLandlordProofHash(getAfter(/databases/$(database)/documents/license_audit/$(incoming().lastAuditId)).data.proofHash)
+          )
+        );
+      allow list, delete: if false;
+    }
+
+    match /landlord_auth/{docId} {
+      allow get: if isValidId(docId) && docId == 'primary';
+      allow create: if isValidId(docId) &&
+        docId == 'primary' &&
+        isValidLandlordAuth(incoming()) &&
+        existsAfter(/databases/$(database)/documents/license_audit/$(incoming().lastAuditId)) &&
+        isAuthorizedProofHash(getAfter(/databases/$(database)/documents/license_audit/$(incoming().lastAuditId)).data.proofHash);
+      allow update: if isValidId(docId) &&
+        docId == 'primary' &&
+        isValidLandlordAuth(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'passwordHash', 'passwordSalt', 'lastAuditId', 'updatedAt']) &&
+        existsAfter(/databases/$(database)/documents/license_audit/$(incoming().lastAuditId)) &&
+        isAuthorizedProofHash(getAfter(/databases/$(database)/documents/license_audit/$(incoming().lastAuditId)).data.proofHash);
+      allow list, delete: if false;
+    }
+
+    match /invites/{tokenId} {
+      allow get: if isValidId(tokenId);
+      allow list: if true;
+      allow create: if isValidId(tokenId) &&
+        isValidInvite(incoming(), tokenId) &&
+        incoming().status == 'unused' &&
+        hasAvailableUserSlot();
+      allow update: if isValidId(tokenId) &&
+        isValidInvite(incoming(), tokenId) &&
+        existing().status == 'unused' &&
+        incoming().token == existing().token &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        (
+          (
+            incoming().status == 'used' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'usedAt', 'usedByUserId', 'usedByUsername']) &&
+            isValidId(incoming().usedByUserId) &&
+            existsAfter(/databases/$(database)/documents/users/$(incoming().usedByUserId)) &&
+            hasAvailableUserSlot()
+          ) ||
+          (
+            incoming().status == 'revoked' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+          )
+        );
+      allow delete: if isValidId(tokenId) && isLandlordBatchOperation();
+    }
+
+    match /usernames/{username} {
+      allow get: if isValidUsername(username);
+      allow create: if isValidUsername(username) &&
+        isValidUsernameDoc(incoming(), username) &&
+        existsAfter(/databases/$(database)/documents/users/$(incoming().userId));
+      allow list, update: if false;
+      allow delete: if isValidUsername(username) && isLandlordBatchOperation();
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if true;
+      allow create: if isValidId(userId) &&
+        isValidUser(incoming(), userId) &&
+        'inviteTokenUsed' in incoming() &&
+        exists(/databases/$(database)/documents/invites/$(incoming().inviteTokenUsed)) &&
+        get(/databases/$(database)/documents/invites/$(incoming().inviteTokenUsed)).data.status == 'unused' &&
+        getAfter(/databases/$(database)/documents/invites/$(incoming().inviteTokenUsed)).data.status == 'used' &&
+        getAfter(/databases/$(database)/documents/invites/$(incoming().inviteTokenUsed)).data.usedByUserId == userId &&
+        existsAfter(/databases/$(database)/documents/usernames/$(incoming().username)) &&
+        hasAvailableUserSlot() &&
+        getAfter(/databases/$(database)/documents/license/current).data.activeUserCount == get(/databases/$(database)/documents/license/current).data.activeUserCount + 1;
+      allow update: if isValidId(userId) &&
+        isValidUser(incoming(), userId) &&
+        incoming().id == existing().id &&
+        incoming().username == existing().username &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['debtUsd', 'debtCup']) &&
+        isLicenseActive();
+      allow delete: if isValidId(userId) && isLandlordBatchOperation();
+    }
+
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId);
+      allow list: if true;
+      allow create: if isValidId(orderId) &&
+        isValidOrder(incoming(), orderId) &&
+        incoming().status == 'Pendiente' &&
+        isLicenseActive() &&
+        (
+          exists(/databases/$(database)/documents/users/$(incoming().userId)) ||
+          existsAfter(/databases/$(database)/documents/users/$(incoming().userId))
+        );
+      allow update: if isValidId(orderId) &&
+        isValidOrder(incoming(), orderId) &&
+        existing().status == 'Pendiente' &&
+        incoming().status == 'Confirmada' &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().amount == existing().amount &&
+        incoming().currency == existing().currency &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'confirmedAt']) &&
+        isLicenseActive();
+      allow delete: if isValidId(orderId);
+    }
+
+    match /withdrawals/{withdrawalId} {
+      allow get: if isValidId(withdrawalId);
+      allow list: if true;
+      allow create: if isValidId(withdrawalId) &&
+        isValidWithdrawal(incoming(), withdrawalId) &&
+        incoming().status == 'Pendiente de Pago' &&
+        isLicenseActive() &&
+        (
+          exists(/databases/$(database)/documents/users/$(incoming().userId)) ||
+          existsAfter(/databases/$(database)/documents/users/$(incoming().userId))
+        );
+      allow update: if isValidId(withdrawalId) &&
+        isValidWithdrawal(incoming(), withdrawalId) &&
+        existing().status == 'Pendiente de Pago' &&
+        incoming().status == 'Pagada' &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paidAt', 'debtDiscountUsdSnapshot', 'debtDiscountCupSnapshot', 'netUsdSnapshot', 'netCupSnapshot']) &&
+        isLicenseActive();
+      allow delete: if isValidId(withdrawalId) && isLandlordBatchOperation();
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId);
+      allow list: if true;
+      allow create: if isValidId(notificationId) &&
+        isValidNotification(incoming(), notificationId) &&
+        incoming().read == false &&
+        exists(/databases/$(database)/documents/users/$(incoming().userId)) &&
+        isLicenseActive();
+      allow update: if isValidId(notificationId) &&
+        isValidNotification(incoming(), notificationId) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isValidId(notificationId) && isLandlordBatchOperation();
+    }
+  }
+}

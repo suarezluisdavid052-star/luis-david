@@ -1,0 +1,52 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --app-bg: #e6e0f3;
+  --app-surface: #fcfbf8;
+  --app-surface-muted: #f4f1fa;
+  --app-surface-pill: #ede8f6;
+  --app-border: #d4cce6;
+  --app-border-subtle: #e3dcf0;
+  --app-accent: #5b4b8a;
+  --app-accent-hover: #4a3c73;
+  --app-accent-soft: #eae4f7;
+  --app-accent-ink: #4a3b75;
+  --app-accent-contrast: #fcfbf8;
+  --app-radius-card: 1rem;
+  --app-radius-control: 0.75rem;
+  --app-radius-modal: 1.25rem;
+  --app-font-scale: 1;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    font-size: calc(16px * var(--app-font-scale, 1));
+    color: #1e1b2e;
+    background-color: var(--app-bg);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
